@@ -1,11 +1,11 @@
 {
-    "name": "dqw_speed_calc",
-    "short_name": "dqw_speed_calc",
+    "name": "DQWスピード計算",
+    "short_name": "DQWスピード計算",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#185FA5",
+    "theme_color": "#185FA5",
+    "description": "ドラクエウォークの素早さから行動順を確認するツール",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
