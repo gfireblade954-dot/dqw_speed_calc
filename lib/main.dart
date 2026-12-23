@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'speed_calc.dart';
+
 void main() => runApp(const MyApp());
 
 class MyApp extends StatelessWidget {
@@ -23,12 +25,13 @@ class SpeedCalcPage extends StatefulWidget {
   State<SpeedCalcPage> createState() => _SpeedCalcPageState();
 }
 
-// カード1枚の表示結果
-class _CardResult {
-  final String text;
-  final Color color;
-  const _CardResult(this.text, this.color);
-}
+// 状態に応じた文字色。順番どおりなら青、乱数しだいならオレンジ、
+// 逆の順番か成立しないときは赤（両タブ共通）
+Color _statusColor(OrderStatus status) => switch (status) {
+      OrderStatus.ok || OrderStatus.hint => Colors.blue.shade700,
+      OrderStatus.uncertain => Colors.orange.shade700,
+      OrderStatus.broken || OrderStatus.impossible => Colors.red.shade700,
+    };
 
 class _SpeedCalcPageState extends State<SpeedCalcPage>
     with SingleTickerProviderStateMixin {
@@ -59,159 +62,12 @@ class _SpeedCalcPageState extends State<SpeedCalcPage>
     super.dispose();
   }
 
-  // ── 共通計算ロジック ──
+  // バトル種別に応じた計算（通常: N=100〜115 / メガ・ギガ・魔王: N=100〜120）
+  SpeedCalc get calc => SpeedCalc(isMega ? 120 : 115);
 
-  // N の範囲: 通常100〜115(16通り), メガ100〜120(21通り)
-  int get nMax => isMega ? 120 : 115;
-  int get nCount => nMax - 99;
-
-  // 行動値 = 素早さ × N ÷ 100 (切り捨て)
-  int actMax(int spd) => spd * nMax ~/ 100;
-
-  // AさんがBさんより確定先攻になる最低素早さ
-  // AはidxがB未満 → タイ勝ち → actMin(A) ≥ actMax(B) が条件
-  int minSpeedToGoFirst(int bSpd) => actMax(bSpd);
-
-  // 確定後攻になる最大素早さ（index大側 = タイ負け）
-  // actMax(self) ≤ actMin(cmp) = spd が条件
-  int neededToLoseTie(int spd) => ((spd + 1) * 100 - 1) ~/ nMax;
-
-  // 確定後攻になる最大素早さ（index小側 = タイ勝ち）
-  // actMax(self) < actMin(cmp) = spd が条件
-  int neededToLose(int spd) => (spd * 100 - 1) ~/ nMax;
-
-  // 確定必要値: 相手のactMax + 1（タイ負け側が確定先攻するため）
-  int neededToBeat(int spd) => actMax(spd) + 1;
-
-  // 各キャラの比較対象index
-  int compareTarget(int idx) => idx == 0 ? 1 : idx - 1;
-
-  // selfIdxがcmpIdxより先攻になる確率(%)
-  double calcWinRate(int selfSpd, int selfIdx, int cmpSpd, int cmpIdx) {
-    int wins = 0;
-    final total = nCount * nCount;
-    for (int ns = 100; ns <= nMax; ns++) {
-      for (int nc = 100; nc <= nMax; nc++) {
-        final avS = selfSpd * ns ~/ 100;
-        final avC = cmpSpd * nc ~/ 100;
-        if (avS > avC || (avS == avC && selfIdx < cmpIdx)) wins++;
-      }
-    }
-    return wins / total * 100;
-  }
-
-  // 空きキャラの連鎖比較速度を取得する
-  int? _getChainSpeed(int idx) {
-    final v = int.tryParse(controllers[idx].text);
-    if (v != null && v > 0) return v;
-
-    if (idx == 0) return null;
-
-    int? anchorVal;
-    int anchorIdx = -1;
-    for (int i = idx - 1; i >= 0; i--) {
-      final av = int.tryParse(controllers[i].text);
-      if (av != null && av > 0) {
-        anchorVal = av;
-        anchorIdx = i;
-        break;
-      }
-    }
-    if (anchorVal == null) return null;
-
-    int spd = anchorVal;
-    for (int i = anchorIdx; i < idx; i++) {
-      final nextVal = int.tryParse(controllers[i + 1].text);
-      if (nextVal != null && nextVal > 0) {
-        spd = nextVal;
-      } else {
-        spd = neededToLoseTie(spd);
-      }
-    }
-    return spd;
-  }
-
-  // 右側で最も近い入力済みキャラを起点に
-  // idx が確定先攻するための最低素早さを右→左に連鎖計算する。
-  // 途中に入力済みキャラがあれば実値優先。
-  int? _getChainSpeedFromRight(int idx) {
-    for (int i = idx + 1; i < 4; i++) {
-      final anchorVal = int.tryParse(controllers[i].text);
-      if (anchorVal != null && anchorVal > 0) {
-        // anchor(i) から idx まで右→左に連鎖
-        // 空きキャラ: actMax(右隣の最低値) = そのキャラの先攻最低値
-        int spd = anchorVal;
-        for (int j = i; j > idx; j--) {
-          final leftVal = int.tryParse(controllers[j - 1].text);
-          if (leftVal != null && leftVal > 0) {
-            spd = leftVal; // 入力済みキャラは実値優先
-          } else {
-            spd = actMax(spd); // 空き: 右隣より先攻するための最低値
-          }
-        }
-        return spd;
-      }
-    }
-    return null;
-  }
-
-  // Tab2: カードidxの結果を返す
-  _CardResult? getCardResult(int idx) {
-    final int? selfVal = int.tryParse(controllers[idx].text);
-    final bool selfOk = selfVal != null && selfVal > 0;
-    final int cmpIdx = compareTarget(idx);
-
-    // ── 自分が空きのとき ──
-    if (!selfOk) {
-      // ① 左チェーン: 比較対象側から連鎖値を取得
-      final int? cmpChain = _getChainSpeed(cmpIdx);
-      if (cmpChain != null) {
-        if (idx < cmpIdx) {
-          // A(idx=0): Bより先攻側 → タイ勝ち → actMax(B)以上で確定先攻
-          return _CardResult(
-            '${minSpeedToGoFirst(cmpChain)}以上で確定先攻',
-            Colors.blue.shade700,
-          );
-        }
-        // B,C,D: 左隣より後攻側 → タイ負け → neededToLoseTie以下で後攻
-        return _CardResult(
-          '${neededToLoseTie(cmpChain)}以下で後攻',
-          Colors.grey.shade600,
-        );
-      }
-
-      // ② 右チェーン: 左にアンカーがない場合、右側から先攻最低値を連鎖計算
-      final int? rightChain = _getChainSpeedFromRight(idx);
-      if (rightChain != null) {
-        return _CardResult('$rightChain以上で確定先攻', Colors.blue.shade700);
-      }
-
-      return null;
-    }
-
-    // ── 自分が入力済み ──
-    final int self = selfVal;
-
-    final int? cmpVal = int.tryParse(controllers[cmpIdx].text);
-    final bool cmpOk = cmpVal != null && cmpVal > 0;
-
-    // 比較対象が未入力: その情報は相手の空きカードが担うため何も表示しない
-    if (!cmpOk) return null;
-
-    // ── 両方入力済み: 先攻率を計算 ──
-    final int cmp = cmpVal;
-    final double rate = calcWinRate(self, idx, cmp, cmpIdx);
-    final String rStr = rate.toStringAsFixed(2);
-
-    if (rate >= 100.0) return _CardResult('確定先攻', Colors.blue.shade700);
-    if (rate <= 0.0)   return _CardResult('確定後攻', Colors.blue.shade700);
-    if (rate >= 50.0) {
-      return _CardResult('$rStr%で先攻', Colors.orange.shade700);
-    }
-    // 先攻率50%未満: 後攻率を表示
-    final postStr = (100.0 - rate).toStringAsFixed(2);
-    return _CardResult('$postStr%で後攻', Colors.grey.shade600);
-  }
+  // Tab2: カードidxの判定結果を返す
+  CardResult? getCardResult(int idx) =>
+      calc.evaluate([for (final c in controllers) parseSpeed(c.text)], idx);
 
   void onChanged() => setState(() {});
 
@@ -226,27 +82,31 @@ class _SpeedCalcPageState extends State<SpeedCalcPage>
 
   // ── バトル種別セグメントボタン ──
   Widget _buildBattleTypeSelector() {
+    // スマホ幅でも2行に折り返さないよう、入りきらないときは文字を縮める
+    Widget label(String text) =>
+        FittedBox(fit: BoxFit.scaleDown, child: Text(text, softWrap: false));
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Row(
+        // 見出しをボタンの上に置き、ボタンをカードの幅いっぱいに広げる
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text('バトル種別',
                 style: TextStyle(fontSize: 13, color: Colors.grey)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: false, label: Text('通常 (×1.15)')),
-                  ButtonSegment(
-                      value: true, label: Text('メガ/ギガ/魔王 (×1.20)')),
-                ],
-                selected: {isMega},
-                onSelectionChanged: (v) =>
-                    setState(() {
-                      isMega = v.first;
-                    }),
-              ),
+            const SizedBox(height: 8),
+            SegmentedButton<bool>(
+              showSelectedIcon: false, // 選択中は背景色で分かるので、文字の幅を優先
+              segments: [
+                ButtonSegment(value: false, label: label('通常 (×1.15)')),
+                ButtonSegment(
+                    value: true, label: label('メガ/ギガ/魔王 (×1.20)')),
+              ],
+              selected: {isMega},
+              onSelectionChanged: (v) => setState(() {
+                isMega = v.first;
+              }),
             ),
           ],
         ),
@@ -257,13 +117,12 @@ class _SpeedCalcPageState extends State<SpeedCalcPage>
   // ── Tab1: B基準計算 ──
 
   Widget _buildBBaseTab() {
-    final int? bVal = int.tryParse(_bBaseController.text);
-    final bool bOk = bVal != null && bVal > 0;
+    final int? bVal = parseSpeed(_bBaseController.text);
 
     // B入力済みのとき各閾値を計算
-    final int? aMin = bOk ? minSpeedToGoFirst(bVal) : null;
-    final int? cMax = bOk ? neededToLoseTie(bVal) : null;
-    final int? dMax = (cMax != null) ? neededToLoseTie(cMax) : null;
+    final int? aMin = bVal != null ? calc.minSpeedToGoFirst(bVal) : null;
+    final int? cMax = bVal != null ? calc.neededToLoseTie(bVal) : null;
+    final int? dMax = (cMax != null) ? calc.neededToLoseTie(cMax) : null;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(12),
@@ -315,7 +174,7 @@ class _SpeedCalcPageState extends State<SpeedCalcPage>
                       ? '$aMin以上で確定先攻'
                       : 'Bさんの素早さを入力してください',
                   color: aMin != null
-                      ? Colors.blue.shade700
+                      ? _statusColor(OrderStatus.hint)
                       : Colors.grey.shade400,
                 ),
                 _buildBBaseResultCard(
@@ -324,7 +183,7 @@ class _SpeedCalcPageState extends State<SpeedCalcPage>
                       ? '$cMax以下で確定後攻'
                       : 'Bさんの素早さを入力してください',
                   color: cMax != null
-                      ? Colors.orange.shade700
+                      ? _statusColor(OrderStatus.hint)
                       : Colors.grey.shade400,
                 ),
                 _buildBBaseResultCard(
@@ -333,7 +192,7 @@ class _SpeedCalcPageState extends State<SpeedCalcPage>
                       ? '$dMax以下で確定後攻'
                       : 'Bさんの素早さを入力してください',
                   color: dMax != null
-                      ? Colors.orange.shade700
+                      ? _statusColor(OrderStatus.hint)
                       : Colors.grey.shade400,
                 ),
               ];
@@ -490,7 +349,7 @@ class _SpeedCalcPageState extends State<SpeedCalcPage>
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w500,
-                  color: result.color,
+                  color: _statusColor(result.status),
                 ),
               ),
             ],
