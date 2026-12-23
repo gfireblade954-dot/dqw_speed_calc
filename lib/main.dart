@@ -1,8 +1,19 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 
 import 'speed_calc.dart';
 
-void main() => runApp(const MyApp());
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  // iPhone・iPad で、入力欄を1回タップしただけでキーボードが出るようにする。
+  // semantics を有効にすると、入力欄の位置に本物の <input> が最初から置かれ、
+  // 1回目のタップが直接そこに当たる（無効だと、タップの後で作られる）。
+  if (defaultTargetPlatform == TargetPlatform.iOS) {
+    SemanticsBinding.instance.ensureSemantics();
+  }
+  runApp(const MyApp());
+}
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
@@ -38,10 +49,10 @@ class _SpeedCalcPageState extends State<SpeedCalcPage>
   bool isMega = false;
   late final TabController _tabController;
 
-  // ── Tab1: B基準計算 ──
+  // ── シンプルモード ──
   final TextEditingController _bBaseController = TextEditingController();
 
-  // ── Tab2: 詳細検証 ──
+  // ── 詳細モード ──
   final List<String> names = ['A', 'B', 'C', 'D'];
   final List<TextEditingController> controllers =
       List.generate(4, (_) => TextEditingController());
@@ -65,7 +76,7 @@ class _SpeedCalcPageState extends State<SpeedCalcPage>
   // バトル種別に応じた計算（通常: N=100〜115 / メガ・ギガ・魔王: N=100〜120）
   SpeedCalc get calc => SpeedCalc(isMega ? 120 : 115);
 
-  // Tab2: カードidxの判定結果を返す
+  // 詳細モード: カードidxの判定結果を返す
   CardResult? getCardResult(int idx) =>
       calc.evaluate([for (final c in controllers) parseSpeed(c.text)], idx);
 
@@ -114,131 +125,30 @@ class _SpeedCalcPageState extends State<SpeedCalcPage>
     );
   }
 
-  // ── Tab1: B基準計算 ──
+  // ── 両タブ共通の部品 ──
 
-  Widget _buildBBaseTab() {
-    final int? bVal = parseSpeed(_bBaseController.text);
-
-    // B入力済みのとき各閾値を計算
-    final int? aMin = bVal != null ? calc.minSpeedToGoFirst(bVal) : null;
-    final int? cMax = bVal != null ? calc.neededToLoseTie(bVal) : null;
-    final int? dMax = (cMax != null) ? calc.neededToLoseTie(cMax) : null;
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildBattleTypeSelector(),
-          const SizedBox(height: 12),
-
-          // Bさん入力カード
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('Bさん（基準）',
-                      style: TextStyle(
-                          fontWeight: FontWeight.w600, fontSize: 14)),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _bBaseController,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      hintText: '素早さを入力',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                      contentPadding:
-                          EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                    ),
-                    onChanged: (_) => onChanged(),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-
-          // A / C / D の結果カード（幅600+: 横3列 / スマホ: 縦3列）
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final isWide = constraints.maxWidth >= 600;
-
-              final resultCards = [
-                _buildBBaseResultCard(
-                  label: 'Aさん（Bより先）',
-                  content: aMin != null
-                      ? '$aMin以上で確定先攻'
-                      : 'Bさんの素早さを入力してください',
-                  color: aMin != null
-                      ? _statusColor(OrderStatus.hint)
-                      : Colors.grey.shade400,
-                ),
-                _buildBBaseResultCard(
-                  label: 'Cさん（Bより後）',
-                  content: cMax != null
-                      ? '$cMax以下で確定後攻'
-                      : 'Bさんの素早さを入力してください',
-                  color: cMax != null
-                      ? _statusColor(OrderStatus.hint)
-                      : Colors.grey.shade400,
-                ),
-                _buildBBaseResultCard(
-                  label: 'Dさん（Cより後）',
-                  content: dMax != null
-                      ? '$dMax以下で確定後攻'
-                      : 'Bさんの素早さを入力してください',
-                  color: dMax != null
-                      ? _statusColor(OrderStatus.hint)
-                      : Colors.grey.shade400,
-                ),
-              ];
-
-              if (isWide) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: resultCards.asMap().entries.map((e) {
-                    return Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.only(
-                          left: e.key == 0 ? 0 : 4,
-                          right: e.key == 2 ? 0 : 4,
-                        ),
-                        child: e.value,
-                      ),
-                    );
-                  }).toList(),
-                );
-              }
-
-              return Column(
-                children: resultCards
-                    .map((c) => Padding(
-                        padding: const EdgeInsets.only(bottom: 8), child: c))
-                    .toList(),
-              );
-            },
-          ),
-
-          const SizedBox(height: 8),
-          Text(
-            '行動順: A→B→C→D\n'
-            'A確定先攻: actMax(B)以上 / C・D確定後攻: タイ負け計算',
-            style: TextStyle(fontSize: 10, color: Colors.grey.shade500),
-          ),
-        ],
+  // 素早さの入力欄。数字として読めないときは、欄の下で知らせる
+  Widget _buildSpeedField(TextEditingController controller) {
+    final invalid =
+        controller.text.trim().isNotEmpty && parseSpeed(controller.text) == null;
+    return TextField(
+      controller: controller,
+      // phone は数字キーのキーボード。number だと、semantics が有効なとき
+      // （main() を参照）に、数字用の指定が <input> に付かない
+      keyboardType: TextInputType.phone,
+      decoration: InputDecoration(
+        hintText: '素早さを入力',
+        errorText: invalid ? '1以上の整数で入力してください' : null,
+        isDense: true,
+        border: const OutlineInputBorder(),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       ),
+      onChanged: (_) => onChanged(),
     );
   }
 
-  Widget _buildBBaseResultCard({
-    required String label,
-    required String content,
-    required Color color,
-  }) {
+  // 見出しと中身を縦に並べたカード
+  Widget _buildLabeledCard(String label, List<Widget> children) {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -247,26 +157,41 @@ class _SpeedCalcPageState extends State<SpeedCalcPage>
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(label,
-                style: const TextStyle(
-                    fontWeight: FontWeight.w600, fontSize: 14)),
+                style:
+                    const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
             const SizedBox(height: 8),
-            Text(
-              content,
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: color,
-              ),
-            ),
+            ...children,
           ],
         ),
       ),
     );
   }
 
-  // ── Tab2: 詳細検証 ──
+  // カードを並べる（幅600以上: 横1列 / 未満: 縦1列で幅いっぱい）
+  Widget _buildCardLayout(List<Widget> cards) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 600) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
+            children: [for (final card in cards) Expanded(child: card)],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: cards,
+        );
+      },
+    );
+  }
 
-  Widget _buildDetailTab() {
+  // タブ1つ分の画面。バトル種別と画面下の注記は両タブで共通の形にする
+  Widget _buildTabBody({
+    required List<Widget> children,
+    required String footer,
+  }) {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(12),
       child: Column(
@@ -274,89 +199,87 @@ class _SpeedCalcPageState extends State<SpeedCalcPage>
         children: [
           _buildBattleTypeSelector(),
           const SizedBox(height: 12),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final isWide = constraints.maxWidth >= 600;
-              final cards = List.generate(4, _buildDetailCard);
-
-              if (isWide) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: cards.asMap().entries.map((e) {
-                    return Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.only(
-                          left: e.key == 0 ? 0 : 4,
-                          right: e.key == 3 ? 0 : 4,
-                        ),
-                        child: e.value,
-                      ),
-                    );
-                  }).toList(),
-                );
-              }
-
-              return Column(
-                children: cards
-                    .map((c) => Padding(
-                        padding: const EdgeInsets.only(bottom: 8), child: c))
-                    .toList(),
-              );
-            },
-          ),
-          const SizedBox(height: 8),
+          ...children,
+          const SizedBox(height: 16),
           Text(
-            '行動順: A→B→C→D\n'
-            '比較対象: A↔B, B↔A, C↔B, D↔C',
-            style: TextStyle(fontSize: 10, color: Colors.grey.shade500),
+            footer,
+            style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
           ),
         ],
       ),
     );
   }
 
+  // ── 詳細モード ──
+
+  Widget _buildDetailTab() {
+    return _buildTabBody(
+      children: [_buildCardLayout(List.generate(4, _buildDetailCard))],
+      footer: '行動順: A→B→C→D（行動値が同じなら左の人が先）\n'
+          'AさんはBさんと、B・C・Dさんは1つ前の人と比べた結果です。',
+    );
+  }
+
   Widget _buildDetailCard(int idx) {
     final result = getCardResult(idx);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              '${names[idx]}さん',
-              style:
-                  const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: controllers[idx],
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                hintText: '素早さを入力',
-                isDense: true,
-                border: OutlineInputBorder(),
-                contentPadding:
-                    EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              ),
-              onChanged: (_) => onChanged(),
-            ),
-            if (result != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                result.text,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  color: _statusColor(result.status),
-                ),
-              ),
-            ],
-          ],
+    return _buildLabeledCard('${names[idx]}さん', [
+      _buildSpeedField(controllers[idx]),
+      if (result != null) ...[
+        const SizedBox(height: 8),
+        Text(
+          result.text,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: _statusColor(result.status),
+          ),
+        ),
+      ],
+    ]);
+  }
+
+  // ── シンプルモード ──
+
+  Widget _buildSimpleTab() {
+    final int? bVal = parseSpeed(_bBaseController.text);
+
+    // B入力済みのとき各閾値を計算
+    final int? aMin = bVal != null ? calc.minSpeedToGoFirst(bVal) : null;
+    final int? cMax = bVal != null ? calc.neededToLoseTie(bVal) : null;
+    final int? dMax = cMax != null ? calc.neededToLoseTie(cMax) : null;
+
+    return _buildTabBody(
+      children: [
+        _buildLabeledCard('Bさん（基準）', [_buildSpeedField(_bBaseController)]),
+        const SizedBox(height: 12),
+        _buildCardLayout([
+          _buildSimpleResultCard(
+              'Aさん（Bより先）', aMin == null ? null : '$aMin以上で確定先攻'),
+          _buildSimpleResultCard(
+              'Cさん（Bより後）', cMax == null ? null : '$cMax以下で確定後攻'),
+          _buildSimpleResultCard(
+              'Dさん（Cより後）', dMax == null ? null : '$dMax以下で確定後攻'),
+        ]),
+      ],
+      footer: '行動順: A→B→C→D（行動値が同じなら左の人が先）\n'
+          'Dさんの値は、Cさんの素早さが上限ちょうどのときのものです。',
+    );
+  }
+
+  // content が null のときは、Bさんの入力を促す
+  Widget _buildSimpleResultCard(String label, String? content) {
+    return _buildLabeledCard(label, [
+      Text(
+        content ?? 'Bさんの素早さを入力してください',
+        style: TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w600,
+          color: content != null
+              ? _statusColor(OrderStatus.hint)
+              : Colors.grey.shade400,
         ),
       ),
-    );
+    ]);
   }
 
   @override
@@ -367,19 +290,20 @@ class _SpeedCalcPageState extends State<SpeedCalcPage>
         actions: [
           TextButton(onPressed: clearAll, child: const Text('クリア')),
         ],
+        // 先頭の詳細モードを、起動したときに表示する
         bottom: TabBar(
           controller: _tabController,
           tabs: const [
-            Tab(text: 'シンプルモード'),
             Tab(text: '詳細モード'),
+            Tab(text: 'シンプルモード'),
           ],
         ),
       ),
       body: TabBarView(
         controller: _tabController,
         children: [
-          _buildBBaseTab(),
           _buildDetailTab(),
+          _buildSimpleTab(),
         ],
       ),
     );

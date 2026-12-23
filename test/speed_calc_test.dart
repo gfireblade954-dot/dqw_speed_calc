@@ -9,7 +9,9 @@ void main() {
   group('parseSpeed', () {
     test('1以上の整数だけを受け付ける', () {
       expect(parseSpeed('300'), 300);
-      for (final text in ['', '0', '-5', 'abc', '1.5']) {
+      expect(parseSpeed('３００'), 300, reason: '全角');
+      expect(parseSpeed(' 300 '), 300, reason: '前後の空白');
+      for (final text in ['', '0', '-5', '+5', '0x10', 'abc', '1.5', '３０人']) {
         expect(parseSpeed(text), isNull, reason: '入力: "$text"');
       }
     });
@@ -36,20 +38,6 @@ void main() {
           final max = c.neededToLoseTie(spd);
           expect(c.calcWinRate(max, 1, spd, 0), 0, reason: '上限 $spd');
           expect(c.calcWinRate(max + 1, 1, spd, 0), greaterThan(0));
-        }
-      }
-    });
-
-    test('未使用の2関数も、境界で確定・不確定が切り替わる', () {
-      for (final c in [normal, mega]) {
-        for (int spd = 10; spd <= 600; spd += 7) {
-          final lose = c.neededToLose(spd); // 左側が確定後攻
-          expect(c.calcWinRate(lose, 0, spd, 1), 0);
-          expect(c.calcWinRate(lose + 1, 0, spd, 1), greaterThan(0));
-
-          final beat = c.neededToBeat(spd); // 右側が確定先攻
-          expect(c.calcWinRate(beat, 1, spd, 0), 100);
-          expect(c.calcWinRate(beat - 1, 1, spd, 0), lessThan(100));
         }
       }
     });

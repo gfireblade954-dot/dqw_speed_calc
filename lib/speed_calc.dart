@@ -2,8 +2,15 @@
 library;
 
 /// 入力欄の文字列を素早さとして読む。1以上の整数でなければ null を返す。
+/// 全角数字と前後の空白も受け付ける。
 int? parseSpeed(String text) {
-  final v = int.tryParse(text);
+  // 全角の０〜９（U+FF10〜FF19）を半角に直す
+  final half = text.trim().replaceAllMapped(
+        RegExp('[０-９]'),
+        (m) => String.fromCharCode(m[0]!.codeUnitAt(0) - 0xFEE0),
+      );
+  // 符号や16進数の表記（+5、0x10）を除くため、数字だけかを先に確かめる
+  final v = RegExp(r'^[0-9]+$').hasMatch(half) ? int.tryParse(half) : null;
   return (v != null && v > 0) ? v : null;
 }
 
@@ -50,13 +57,6 @@ class SpeedCalc {
   /// 右側（同値で負ける側）が、左隣より確定後攻になる最大素早さ
   /// actMax(self) ≤ spd（左隣の最小行動値）が条件
   int neededToLoseTie(int spd) => ((spd + 1) * 100 - 1) ~/ nMax;
-
-  /// 左側（同値で勝つ側）が確定後攻になる最大素早さ（現在の画面では未使用）
-  /// actMax(self) < spd（相手の最小行動値）が条件
-  int neededToLose(int spd) => (spd * 100 - 1) ~/ nMax;
-
-  /// 右側（同値で負ける側）が確定先攻になる最低素早さ（現在の画面では未使用）
-  int neededToBeat(int spd) => actMax(spd) + 1;
 
   /// 比較対象の index。A は B と、B・C・D は左隣と比べる
   int compareTarget(int idx) => idx == 0 ? 1 : idx - 1;
